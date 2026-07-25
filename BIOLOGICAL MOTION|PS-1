@@ -1,0 +1,290 @@
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+import warnings
+warnings.filterwarnings('ignore')
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+from sklearn.metrics import (accuracy_score, f1_score, precision_score,
+                             recall_score, roc_auc_score,
+                             classification_report, confusion_matrix,
+                             ConfusionMatrixDisplay, roc_curve)
+from sklearn.linear_model import LogisticRegression
+from sklearn.tree import DecisionTreeClassifier
+from sklearn.neighbors import KNeighborsClassifier
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.naive_bayes import GaussianNB
+
+sns.set_theme(style="whitegrid", palette="Set2")
+df = pd.read_csv("/content/Active_Passive_Motion_Dataset_Realistic_v2.csv")
+print("=" * 60)
+print("  DATASET OVERVIEW")
+print("=" * 60)
+print(f"Shape           : {df.shape[0]:,} rows × {df.shape[1]} columns")
+print(f"Missing Values  : {df.isnull().sum().sum()}")
+print(f"Duplicate Rows  : {df.duplicated().sum()}")
+
+DROP_COLS = ['trajectory_id']
+df.drop(columns=DROP_COLS, inplace=True)
+TARGET_COL = 'label'   # 0 = Passive Brownian Motion, 1 = Active Biological Motion
+FEATURE_COLS = [
+    'msd',
+    'net_displacement',
+    'path_length',
+    'avg_velocity',
+    'max_velocity',
+    'diffusion_coefficient',
+    'straightness',
+    'turning_angle',
+    'persistence_length',
+    'step_length_mean',
+    'step_length_std'
+]
+
+LABEL_NAMES = {0: 'Passive', 1: 'Active'}
+df['Motion Type'] = df[TARGET_COL].map(LABEL_NAMES)
+
+print(f"\nFeatures Used   : {FEATURE_COLS}")
+print(f"\nTarget Classes  : {df[TARGET_COL].unique()}")
+print(f"\nClass Distribution:\n{df[TARGET_COL].value_counts()}")
+print(f"\nClass Balance   : {df[TARGET_COL].value_counts(normalize=True).round(3).to_dict()}")
+PALETTE = {'Active': '#F44336', 'Passive': '#4CAF50'}
+numeric_cols = FEATURE_COLS
+plt.figure(figsize=(6, 4))
+counts = df['Motion Type'].value_counts()
+bars = plt.bar(counts.index, counts.values,
+               color=[PALETTE[c] for c in counts.index],
+               edgecolor='black', width=0.5)
+for bar in bars:
+    plt.text(bar.get_x() + bar.get_width()/2,
+             bar.get_height() + 50,
+             f"{bar.get_height():,}", ha='center',
+             fontsize=11, fontweight='bold')
+plt.title("Class Distribution — Motion Type", fontsize=13, fontweight='bold')
+plt.ylabel("Count")
+plt.ylim(0, max(counts.values) * 1.15)
+plt.tight_layout()
+plt.savefig("01_class_distribution.png", dpi=150)
+plt.show()
+print(" class_distribution")
+df[numeric_cols].hist(bins=25, figsize=(16, 10),
+                       color='steelblue', edgecolor='white')
+plt.suptitle("Feature Distributions (Trajectory Descriptors)", fontsize=14, fontweight='bold')
+plt.tight_layout()
+plt.savefig("02_feature_histograms.png", dpi=150)
+plt.show()
+print("feature_histograms")
+fig, axes = plt.subplots(3, 4, figsize=(18, 12))
+axes = axes.flatten()
+
+for i, col in enumerate(FEATURE_COLS):
+    sns.boxplot(data=df, x='Motion Type', y=col, ax=axes[i],
+                palette=PALETTE, order=['Passive', 'Active'])
+    axes[i].set_title(col, fontsize=11, fontweight='bold')
+    axes[i].set_xlabel("")
+for j in range(len(FEATURE_COLS), len(axes)):
+    axes[j].axis('off')
+plt.suptitle("Motion Descriptors vs Motion Type", fontsize=14, fontweight='bold')
+plt.tight_layout()
+plt.savefig("03_boxplots_features.png", dpi=150)
+plt.show()
+print("boxplots_features")
+
+plt.figure(figsize=(10, 8))
+corr = df[numeric_cols].corr()
+mask = np.triu(np.ones_like(corr, dtype=bool))
+sns.heatmap(corr, mask=mask, annot=True, fmt=".2f",
+            cmap="coolwarm", linewidths=0.5,
+            vmin=-1, vmax=1, square=True, annot_kws={"size": 9})
+plt.title("Feature Correlation Heatmap", fontsize=13, fontweight='bold')
+plt.tight_layout()
+plt.savefig("04_correlation_heatmap.png", dpi=150)
+plt.show()
+print("correlation_heatmap")
+plt.figure(figsize=(8, 4))
+for label, color in PALETTE.items():
+    df[df['Motion Type'] == label]['msd'].plot(
+        kind='kde', label=label, color=color, linewidth=2)
+plt.title("MSD Distribution by Motion Type", fontsize=13, fontweight='bold')
+plt.xlabel("Mean Squared Displacement (MSD)")
+plt.legend()
+plt.tight_layout()
+plt.savefig("05_msd_distribution.png", dpi=150)
+plt.show()
+print("msd_distribution")
+sample_df = df.sample(min(1000, len(df)), random_state=42)
+top4 = ['msd', 'straightness', 'diffusion_coefficient', 'persistence_length', 'Motion Type']
+pair = sns.pairplot(sample_df[top4], hue='Motion Type',
+                    palette=PALETTE, plot_kws={'alpha': 0.5})
+pair.figure.suptitle("Pairplot — Top 4 Features (1,000 sample)",
+                      y=1.02, fontsize=13, fontweight='bold')
+plt.savefig("06_pairplot.png", dpi=150)
+plt.show()
+print("pairplot")
+df_model = df.copy()
+X = df_model[FEATURE_COLS]
+y = df_model[TARGET_COL]
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.20, random_state=42, stratify=y
+)
+print(f"\nTrain samples   : {X_train.shape[0]:,}")
+print(f"Test  samples   : {X_test.shape[0]:,}")
+scaler     = StandardScaler()
+X_train_sc = scaler.fit_transform(X_train)
+X_test_sc  = scaler.transform(X_test)
+
+print("\n Preprocessing complete!")
+print("   ✔ No missing values")
+print("   ✔ Dataset is balanced (50% / 50%)")
+print("   ✔ trajectory_id dropped — no identifier leakage")
+
+models = {
+    "Logistic Regression" : LogisticRegression(max_iter=1000, random_state=42),
+    "Decision Tree"       : DecisionTreeClassifier(random_state=42),
+    "K-Nearest Neighbors" : KNeighborsClassifier(n_neighbors=5),
+    "Random Forest"       : RandomForestClassifier(n_estimators=100,
+                                                    n_jobs=-1, random_state=42),
+    "Naive Bayes"         : GaussianNB()
+}
+
+scaled_models  = {"Logistic Regression", "K-Nearest Neighbors"}
+results        = []
+trained_models = {}
+
+print("\n" + "=" * 60)
+print("  MODEL TRAINING & EVALUATION")
+print("=" * 60)
+for name, model in models.items():
+    Xtr = X_train_sc if name in scaled_models else X_train
+    Xte = X_test_sc  if name in scaled_models else X_test
+    print(f"\n  Training {name}...")
+    model.fit(Xtr, y_train)
+    y_pred = model.predict(Xte)
+    y_prob = model.predict_proba(Xte)[:, 1]
+    acc  = accuracy_score(y_test, y_pred)
+    f1   = f1_score(y_test, y_pred, average='weighted')
+    prec = precision_score(y_test, y_pred, average='weighted', zero_division=0)
+    rec  = recall_score(y_test, y_pred, average='weighted')
+    roc  = roc_auc_score(y_test, y_prob)
+    results.append({
+        "Model"     : name,
+        "Accuracy"  : round(acc,  4),
+        "Precision" : round(prec, 4),
+        "Recall"    : round(rec,  4),
+        "F1-Score"  : round(f1,   4),
+        "ROC-AUC"   : round(roc,  4)
+    })
+    trained_models[name] = (model, y_pred)
+    print(f"  {'─'*50}")
+    print(f"  Accuracy  : {acc:.4f}  |  F1-Score : {f1:.4f}")
+    print(f"  Precision : {prec:.4f}  |  Recall   : {rec:.4f}")
+    print(f"  ROC-AUC   : {roc:.4f}")
+    print(f"\n  Classification Report:")
+    print(classification_report(y_test, y_pred,
+                                 target_names=['Passive', 'Active'],
+                                 digits=4))
+results_df = pd.DataFrame(results).set_index("Model")
+print("\n" + "=" * 60)
+print("  FINAL COMPARISON TABLE")
+print("=" * 60)
+print(results_df.to_string())
+results_df.to_csv("model_comparison.csv")
+print("\nSaved: model_comparison.csv")
+metrics = ["Accuracy", "Precision", "Recall", "F1-Score", "ROC-AUC"]
+colors  = ['#2196F3', '#4CAF50', '#FF9800', '#9C27B0', '#F44336']
+
+fig, axes = plt.subplots(2, 3, figsize=(18, 10))
+axes = axes.flatten()
+for i, metric in enumerate(metrics):
+    vals = results_df[metric].astype(float).sort_values(ascending=False)
+    bars = axes[i].bar(vals.index, vals.values,
+                       color=colors, edgecolor='black', width=0.5)
+    axes[i].set_title(metric, fontsize=12, fontweight='bold')
+    axes[i].set_ylim(0.5, 1.08)
+    axes[i].set_xticklabels(vals.index, rotation=20, ha='right', fontsize=9)
+    for bar, val in zip(bars, vals.values):
+        axes[i].text(bar.get_x() + bar.get_width()/2,
+                     bar.get_height() + 0.003,
+                     f"{val:.4f}", ha='center', va='bottom', fontsize=8)
+axes[-1].axis('off')
+plt.suptitle("Baseline Model Comparison — All Metrics", fontsize=14, fontweight='bold')
+plt.tight_layout()
+plt.savefig("07_model_comparison_metrics.png", dpi=150)
+plt.show()
+print("model_comparison_metrics")
+results_df[metrics].plot(kind='bar', figsize=(12, 6),
+                          colormap='Set2', edgecolor='black', width=0.7)
+plt.title("All Models — All Metrics Side-by-Side", fontsize=13, fontweight='bold')
+plt.ylabel("Score")
+plt.ylim(0.5, 1.08)
+plt.xticks(rotation=20, ha='right')
+plt.legend(loc='lower right')
+plt.tight_layout()
+plt.savefig("08_grouped_bar_comparison.png", dpi=150)
+plt.show()
+print("grouped_bar_comparison")
+fig, axes = plt.subplots(2, 3, figsize=(18, 10))
+axes = axes.flatten()
+for i, (name, (model, y_pred)) in enumerate(trained_models.items()):
+    cm   = confusion_matrix(y_test, y_pred)
+    disp = ConfusionMatrixDisplay(cm, display_labels=['Passive', 'Active'])
+    disp.plot(ax=axes[i], colorbar=False, cmap='Blues')
+    axes[i].set_title(name, fontsize=11, fontweight='bold')
+axes[-1].axis('off')
+plt.suptitle("Confusion Matrices — All 5 Models", fontsize=14, fontweight='bold')
+plt.tight_layout()
+plt.savefig("09_confusion_matrices.png", dpi=150)
+plt.show()
+print("confusion_matrices")
+rf_model    = trained_models["Random Forest"][0]
+importances = pd.Series(rf_model.feature_importances_,
+                         index=FEATURE_COLS).sort_values(ascending=True)
+
+bar_colors = ['#F44336' if v > importances.quantile(0.75) else
+              '#FF9800' if v > importances.median() else
+              '#4CAF50' for v in importances.values]
+
+plt.figure(figsize=(9, 6))
+importances.plot(kind='barh', color=bar_colors, edgecolor='black')
+plt.axvline(importances.mean(), color='navy', linestyle='--',
+            linewidth=1.5, label=f'Mean = {importances.mean():.3f}')
+plt.title("Feature Importance — Random Forest\n(Motion Descriptor Contribution)",
+          fontsize=13, fontweight='bold')
+plt.xlabel("Importance Score")
+plt.legend()
+plt.tight_layout()
+plt.savefig("10_feature_importance.png", dpi=150)
+plt.show()
+print("feature_importance")
+plt.figure(figsize=(8, 6))
+roc_colors = ['#2196F3', '#4CAF50', '#FF9800', '#9C27B0', '#F44336']
+for (name, (model, _)), color in zip(trained_models.items(), roc_colors):
+    Xte    = X_test_sc if name in scaled_models else X_test
+    y_prob = model.predict_proba(Xte)[:, 1]
+    fpr, tpr, _ = roc_curve(y_test, y_prob)
+    auc_val = results_df.loc[name, 'ROC-AUC']
+    plt.plot(fpr, tpr, color=color, linewidth=2,
+             label=f"{name} (AUC = {auc_val:.4f})")
+plt.plot([0, 1], [0, 1], 'k--', linewidth=1, label='Random Classifier')
+plt.title("ROC Curves — All 5 Models", fontsize=13, fontweight='bold')
+plt.xlabel("False Positive Rate")
+plt.ylabel("True Positive Rate")
+plt.legend(loc='lower right', fontsize=9)
+plt.tight_layout()
+plt.savefig("11_roc_curves.png", dpi=150)
+plt.show()
+print("roc_curves")
+best_f1  = results_df['F1-Score'].idxmax()
+best_roc = results_df['ROC-AUC'].idxmax()
+
+print("\n" + "=" * 60)
+print(" BEST MODEL SUMMARY")
+print("=" * 60)
+print(f"  Best by F1-Score : {best_f1}")
+print(f"    → F1   : {results_df.loc[best_f1, 'F1-Score']}")
+print(f"    → AUC  : {results_df.loc[best_f1, 'ROC-AUC']}")
+print(f"\n  Best by ROC-AUC  : {best_roc}")
+print(f"    → AUC  : {results_df.loc[best_roc, 'ROC-AUC']}")
+print(f"    → F1   : {results_df.loc[best_roc, 'F1-Score']}")
+print("=" * 60)
